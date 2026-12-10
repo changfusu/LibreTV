@@ -24,6 +24,23 @@ import { SiteFooter } from '@/components/site-footer';
 /** 搜索结果分批渲染的批大小：一次挂载上千张卡片会明显掉帧 */
 const RESULT_PAGE_SIZE = 60;
 
+/** 已展开数量按搜索词存在 sessionStorage：返回首页后要原样恢复，否则页面变短、滚动位置丢失 */
+function readVisibleCount(key: string) {
+  try {
+    return Number(sessionStorage.getItem(key)) || RESULT_PAGE_SIZE;
+  } catch {
+    return RESULT_PAGE_SIZE;
+  }
+}
+
+function persistVisibleCount(key: string, count: number) {
+  try {
+    sessionStorage.setItem(key, String(count));
+  } catch {
+    // 隐私模式下写入失败不影响功能
+  }
+}
+
 export default function HomePage() {
   return (
     <Suspense>
@@ -172,10 +189,13 @@ function HomeContent() {
   // 跨源同名聚合：同名影片合并为一张卡片，展开后可选择具体来源
   const groups = useMemo(() => aggregateResults(list), [list]);
 
-  // 分批渲染：新一次搜索（groups 变化）时重置回首批
-  const [visibleCount, setVisibleCount] = useState(RESULT_PAGE_SIZE);
+  // 分批渲染：展开数量按搜索词存 sessionStorage。从播放页后退时本组件会重挂载，
+  // 若只渲染首批，页面高度骤减，浏览器就恢复不到原来的滚动位置。
+  const visibleCountKey = `search-visible-count:${urlQuery}`;
+  const [visibleCount, setVisibleCount] = useState(() => readVisibleCount(visibleCountKey));
   const visibleGroups = useMemo(() => groups.slice(0, visibleCount), [groups, visibleCount]);
-  useEffect(() => setVisibleCount(RESULT_PAGE_SIZE), [groups]);
+  // 换搜索词（含后退到旧搜索）时取回该词已展开的数量；挂载时同样走这里
+  useEffect(() => setVisibleCount(readVisibleCount(visibleCountKey)), [visibleCountKey]);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -358,7 +378,11 @@ function HomeContent() {
                   <div className="flex justify-center mt-4">
                     <button
                       className="btn-ghost btn-sm"
-                      onClick={() => setVisibleCount((v) => v + RESULT_PAGE_SIZE)}
+                      onClick={() => {
+                        const next = visibleCount + RESULT_PAGE_SIZE;
+                        setVisibleCount(next);
+                        persistVisibleCount(visibleCountKey, next);
+                      }}
                     >
                       加载更多（还有 {groups.length - visibleCount} 部）
                     </button>
